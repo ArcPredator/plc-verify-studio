@@ -1,0 +1,43 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "plc-verify-studio"
+version = "0.1.0"
+description = "Specification-to-IEC 61131-3 Structured Text (ST) Static Safety Linter, Scan-Cycle Simulator & Verification Studio"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Oliver Schmitt" }]
+dependencies = [
+    "numpy>=1.26",
+    "matplotlib>=3.9",
+    "pydantic>=2.8",
+    "pyyaml>=6.0",
+    "typer>=0.12",
+    "rich>=13.7",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.2",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+plcver = "plc_verify_studio.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/plc_verify_studio"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

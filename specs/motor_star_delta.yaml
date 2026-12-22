@@ -1,0 +1,262 @@
+spec_id: motor_star_delta
+title: Star-Delta (Y/Δ) Industrial Motor Starter with Interlock
+machine_category: Motor Control & Interlocking (inspired by IEC 60947 / EU 2023/1230)
+program_name: PRG_StarDeltaStarter
+scan_time_ms: 10
+description: Three-contactor Star-Delta starter with wire-break-safe NC E-Stop, NC
+  thermal overload relay, parametric Star ramp-up (default 300 ms for fast deterministic
+  verification), mandatory 50 ms inter-cycle dead-time interlock preventing phase-to-phase
+  short circuit, and explicit fault reset latching.
+parameters:
+  star_duration_ms: 300
+  deadtime_ms: 50
+inputs:
+- name: In_EStop_NC
+  data_type: BOOL
+  initial: true
+  description: Emergency Stop (NC, TRUE=OK)
+  safety_critical: true
+- name: In_Overload_NC
+  data_type: BOOL
+  initial: true
+  description: Thermal Overload Relay (NC, TRUE=OK)
+  safety_critical: true
+- name: In_Start
+  data_type: BOOL
+  initial: false
+  description: Start pushbutton (NO)
+  safety_critical: false
+- name: In_Stop
+  data_type: BOOL
+  initial: false
+  description: Normal stop pushbutton (NO)
+  safety_critical: false
+- name: In_Reset
+  data_type: BOOL
+  initial: false
+  description: Fault acknowledge pushbutton (NO)
+  safety_critical: false
+outputs:
+- name: Out_Main
+  data_type: BOOL
+  initial: false
+  description: Main line contactor K1
+  safety_critical: true
+- name: Out_Star
+  data_type: BOOL
+  initial: false
+  description: Star contactor K2 (Y)
+  safety_critical: true
+- name: Out_Delta
+  data_type: BOOL
+  initial: false
+  description: Delta contactor K3 (Δ)
+  safety_critical: true
+- name: Out_FaultLamp
+  data_type: BOOL
+  initial: false
+  description: Fault indicator lamp
+  safety_critical: false
+state_names:
+  '0': IDLE
+  '10': STAR
+  '20': DEADTIME
+  '30': DELTA
+  '90': FAULT
+safety_invariants:
+- invariant_id: INV-01
+  name: Star/Delta Short-Circuit Interlock
+  expression: NOT (Out_Star AND Out_Delta)
+  rationale: Simultaneous Star and Delta contactors cause a dead short across 400
+    V phases.
+  kind: boolean
+  from_signal: null
+  to_signal: null
+  min_deadtime_ms: null
+- invariant_id: INV-02
+  name: E-Stop Immediate De-Energization
+  expression: (NOT In_EStop_NC) -> (NOT Out_Main AND NOT Out_Star AND NOT Out_Delta)
+  rationale: Safety stop must drop all power contactors within 1 scan cycle.
+  kind: boolean
+  from_signal: null
+  to_signal: null
+  min_deadtime_ms: null
+- invariant_id: INV-03
+  name: Thermal Overload Protection
+  expression: (NOT In_Overload_NC) -> (NOT Out_Main AND NOT Out_Star AND NOT Out_Delta)
+  rationale: Overload relay trip must immediately disconnect motor power.
+  kind: boolean
+  from_signal: null
+  to_signal: null
+  min_deadtime_ms: null
+- invariant_id: INV-04
+  name: No Delta Without Main Contactor
+  expression: Out_Delta -> Out_Main
+  rationale: Delta contactor may only energize while main line contactor K1 is closed.
+  kind: boolean
+  from_signal: null
+  to_signal: null
+  min_deadtime_ms: null
+- invariant_id: INV-05
+  name: Star-to-Delta Contactor Dead-Time (>= 50 ms)
+  expression: DEADTIME(Out_Star -> Out_Delta) >= 50 ms
+  rationale: Mechanical K2 arc-quenching requires >= 50 ms with both Star and Delta
+    open before K3 closes.
+  kind: transition_deadtime
+  from_signal: Out_Star
+  to_signal: Out_Delta
+  min_deadtime_ms: 50
+scenarios:
+- scenario_id: SC-01
+  name: Nominal Star -> 50 ms Deadtime -> Delta -> Stop
+  duration_ms: 700
+  steps:
+  - at_ms: 20
+    set_inputs:
+      In_Start: true
+    expect_outputs:
+      Out_Main: true
+      Out_Star: true
+      Out_Delta: false
+    expect_state: 10
+    note: Start -> STAR
+  - at_ms: 60
+    set_inputs:
+      In_Start: false
+    expect_outputs:
+      Out_Main: true
+      Out_Star: true
+      Out_Delta: false
+    expect_state: 10
+    note: ''
+  - at_ms: 340
+    set_inputs: {}
+    expect_outputs:
+      Out_Main: true
+      Out_Star: false
+      Out_Delta: false
+    expect_state: 20
+    note: Deadtime 50 ms
+  - at_ms: 420
+    set_inputs: {}
+    expect_outputs:
+      Out_Main: true
+      Out_Star: false
+      Out_Delta: true
+    expect_state: 30
+    note: Switch -> DELTA
+  - at_ms: 580
+    set_inputs:
+      In_Stop: true
+    expect_outputs:
+      Out_Main: false
+      Out_Star: false
+      Out_Delta: false
+    expect_state: 0
+    note: Normal Stop
+  - at_ms: 640
+    set_inputs:
+      In_Stop: false
+    expect_outputs: {}
+    expect_state: 0
+    note: ''
+- scenario_id: SC-02
+  name: Emergency Stop Mid-Delta & Safe Reset Latching
+  duration_ms: 800
+  steps:
+  - at_ms: 20
+    set_inputs:
+      In_Start: true
+    expect_outputs: {}
+    expect_state: 10
+    note: Start
+  - at_ms: 60
+    set_inputs:
+      In_Start: false
+    expect_outputs: {}
+    expect_state: null
+    note: ''
+  - at_ms: 420
+    set_inputs: {}
+    expect_outputs:
+      Out_Delta: true
+    expect_state: 30
+    note: In DELTA
+  - at_ms: 500
+    set_inputs:
+      In_EStop_NC: false
+    expect_outputs:
+      Out_Main: false
+      Out_Star: false
+      Out_Delta: false
+      Out_FaultLamp: true
+    expect_state: 90
+    note: E-STOP TRIP
+  - at_ms: 580
+    set_inputs:
+      In_EStop_NC: true
+    expect_outputs:
+      Out_Main: false
+      Out_FaultLamp: true
+    expect_state: 90
+    note: E-Stop released (latched)
+  - at_ms: 650
+    set_inputs:
+      In_Reset: true
+    expect_outputs:
+      Out_Main: false
+      Out_FaultLamp: false
+    expect_state: 0
+    note: Fault Reset -> IDLE
+  - at_ms: 700
+    set_inputs:
+      In_Reset: false
+    expect_outputs: {}
+    expect_state: 0
+    note: ''
+- scenario_id: SC-03
+  name: Thermal Overload Trip During Star Ramp
+  duration_ms: 450
+  steps:
+  - at_ms: 20
+    set_inputs:
+      In_Start: true
+    expect_outputs: {}
+    expect_state: 10
+    note: Start
+  - at_ms: 50
+    set_inputs:
+      In_Start: false
+    expect_outputs: {}
+    expect_state: null
+    note: ''
+  - at_ms: 160
+    set_inputs:
+      In_Overload_NC: false
+    expect_outputs:
+      Out_Main: false
+      Out_Star: false
+      Out_FaultLamp: true
+    expect_state: 90
+    note: Overload Trip
+  - at_ms: 280
+    set_inputs:
+      In_Overload_NC: true
+      In_Reset: true
+    expect_outputs: {}
+    expect_state: 0
+    note: Cleared & Reset
+  - at_ms: 340
+    set_inputs:
+      In_Reset: false
+    expect_outputs: {}
+    expect_state: 0
+    note: ''
+plot_signals:
+- In_EStop_NC
+- In_Start
+- Out_Main
+- Out_Star
+- Out_Delta
+- Out_FaultLamp
+- State

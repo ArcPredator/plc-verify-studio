@@ -1,0 +1,237 @@
+spec_id: batch_reactor
+title: Thermal Batch Reactor with Valve Interlock & Over-Temp Cutoff
+machine_category: Process Automation (inspired by IEC 61511 / EU 2023/1230)
+program_name: PRG_BatchReactor
+scan_time_ms: 10
+description: 'Automated batch reactor: FILL -> HEAT -> DRAIN sequence with mutual
+  valve exclusion (Inlet/Outlet never simultaneously open), parametric 95 °C hard
+  over-temperature heater interlock, and NC Emergency Stop.'
+parameters:
+  target_temp_C: 75.0
+  overtemp_cutoff_C: 95.0
+  reset_temp_C: 60.0
+inputs:
+- name: In_EStop_NC
+  data_type: BOOL
+  initial: true
+  description: Emergency Stop (NC)
+  safety_critical: true
+- name: In_StartBatch
+  data_type: BOOL
+  initial: false
+  description: Start batch cycle
+  safety_critical: false
+- name: In_LevelHigh
+  data_type: BOOL
+  initial: false
+  description: Tank full level switch
+  safety_critical: false
+- name: In_LevelLow
+  data_type: BOOL
+  initial: true
+  description: Tank empty level switch
+  safety_critical: false
+- name: In_Temp_C
+  data_type: REAL
+  initial: 25.0
+  description: Reactor temperature (°C)
+  safety_critical: true
+- name: In_Reset
+  data_type: BOOL
+  initial: false
+  description: Fault reset
+  safety_critical: false
+outputs:
+- name: Out_ValveIn
+  data_type: BOOL
+  initial: false
+  description: Inlet feed valve V1
+  safety_critical: true
+- name: Out_ValveOut
+  data_type: BOOL
+  initial: false
+  description: Drain outlet valve V2
+  safety_critical: true
+- name: Out_Heater
+  data_type: BOOL
+  initial: false
+  description: Electric heater element
+  safety_critical: true
+- name: Out_Agitator
+  data_type: BOOL
+  initial: false
+  description: Mixer agitator
+  safety_critical: false
+- name: Out_Alarm
+  data_type: BOOL
+  initial: false
+  description: Safety alarm output
+  safety_critical: false
+state_names:
+  '0': IDLE
+  '10': FILL
+  '20': HEAT
+  '30': DRAIN
+  '90': FAULT
+safety_invariants:
+- invariant_id: INV-01
+  name: Mutual Valve Interlock (V1/V2)
+  expression: NOT (Out_ValveIn AND Out_ValveOut)
+  rationale: Prevent simultaneous feed and drain bypass.
+  kind: boolean
+  from_signal: null
+  to_signal: null
+  min_deadtime_ms: null
+- invariant_id: INV-02
+  name: Over-Temperature Heater Cutoff
+  expression: (In_Temp_C >= 95.0) -> (NOT Out_Heater)
+  rationale: Prevent thermal runaway above 95 °C safety limit.
+  kind: boolean
+  from_signal: null
+  to_signal: null
+  min_deadtime_ms: null
+- invariant_id: INV-03
+  name: E-Stop All-Outputs Safe-Off
+  expression: (NOT In_EStop_NC) -> (NOT Out_ValveIn AND NOT Out_ValveOut AND NOT Out_Heater
+    AND NOT Out_Agitator)
+  rationale: Immediate safe state on Emergency Stop.
+  kind: boolean
+  from_signal: null
+  to_signal: null
+  min_deadtime_ms: null
+scenarios:
+- scenario_id: SC-01
+  name: 'Full Batch Cycle: FILL -> HEAT (75 °C) -> DRAIN -> IDLE'
+  duration_ms: 500
+  steps:
+  - at_ms: 20
+    set_inputs:
+      In_StartBatch: true
+      In_LevelLow: false
+    expect_outputs:
+      Out_ValveIn: true
+      Out_ValveOut: false
+      Out_Heater: false
+    expect_state: 10
+    note: FILL
+  - at_ms: 60
+    set_inputs:
+      In_StartBatch: false
+    expect_outputs: {}
+    expect_state: null
+    note: ''
+  - at_ms: 120
+    set_inputs:
+      In_LevelHigh: true
+    expect_outputs:
+      Out_ValveIn: false
+      Out_Heater: true
+      Out_Agitator: true
+    expect_state: 20
+    note: HEAT
+  - at_ms: 240
+    set_inputs:
+      In_Temp_C: 76.0
+      In_LevelHigh: false
+    expect_outputs:
+      Out_Heater: false
+      Out_ValveOut: true
+    expect_state: 30
+    note: DRAIN
+  - at_ms: 360
+    set_inputs:
+      In_LevelLow: true
+      In_Temp_C: 30.0
+    expect_outputs:
+      Out_ValveOut: false
+    expect_state: 0
+    note: Cycle Done
+- scenario_id: SC-02
+  name: Over-Temperature (>= 95 °C) Emergency Shutdown
+  duration_ms: 400
+  steps:
+  - at_ms: 20
+    set_inputs:
+      In_StartBatch: true
+      In_LevelLow: false
+    expect_outputs: {}
+    expect_state: 10
+    note: FILL
+  - at_ms: 80
+    set_inputs:
+      In_StartBatch: false
+      In_LevelHigh: true
+    expect_outputs:
+      Out_Heater: true
+    expect_state: 20
+    note: HEAT
+  - at_ms: 180
+    set_inputs:
+      In_Temp_C: 96.5
+    expect_outputs:
+      Out_Heater: false
+      Out_ValveIn: false
+      Out_Alarm: true
+    expect_state: 90
+    note: OVER-TEMP TRIP
+  - at_ms: 280
+    set_inputs:
+      In_Temp_C: 40.0
+      In_Reset: true
+    expect_outputs:
+      Out_Alarm: false
+    expect_state: 0
+    note: Cooled & Reset
+- scenario_id: SC-03
+  name: Emergency Stop During Heating & Latched Safe Reset
+  duration_ms: 450
+  steps:
+  - at_ms: 20
+    set_inputs:
+      In_StartBatch: true
+      In_LevelLow: false
+    expect_outputs: {}
+    expect_state: 10
+    note: FILL
+  - at_ms: 80
+    set_inputs:
+      In_StartBatch: false
+      In_LevelHigh: true
+    expect_outputs:
+      Out_Heater: true
+      Out_Agitator: true
+    expect_state: 20
+    note: HEAT
+  - at_ms: 160
+    set_inputs:
+      In_EStop_NC: false
+    expect_outputs:
+      Out_ValveIn: false
+      Out_ValveOut: false
+      Out_Heater: false
+      Out_Agitator: false
+      Out_Alarm: true
+    expect_state: 90
+    note: E-STOP TRIP
+  - at_ms: 250
+    set_inputs:
+      In_EStop_NC: true
+    expect_outputs:
+      Out_Heater: false
+      Out_Alarm: true
+    expect_state: 90
+    note: E-Stop released (latched)
+  - at_ms: 340
+    set_inputs:
+      In_Reset: true
+    expect_outputs:
+      Out_Alarm: false
+    expect_state: 0
+    note: Reset -> IDLE
+plot_signals:
+- In_EStop_NC
+- Out_ValveIn
+- Out_Heater
+- Out_ValveOut
+- Out_Alarm
+- State

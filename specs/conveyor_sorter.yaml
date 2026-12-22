@@ -1,0 +1,226 @@
+spec_id: conveyor_sorter
+title: Automated Conveyor Sorter with Debounce, Pusher Pulse & Jam Watchdog
+machine_category: Material Handling Automation (inspired by IEC 61131-3 / EU 2023/1230)
+program_name: PRG_ConveyorSorter
+scan_time_ms: 10
+description: Sorting conveyor with NC E-Stop, parametric photoelectric reject sensor
+  debounce (TON 60 ms), pneumatic ejector pulse (TP 120 ms), jam watchdog (TON 250
+  ms), and fault latching.
+parameters:
+  debounce_ms: 60
+  eject_pulse_ms: 120
+  jam_watchdog_ms: 250
+inputs:
+- name: In_EStop_NC
+  data_type: BOOL
+  initial: true
+  description: Emergency Stop (NC)
+  safety_critical: true
+- name: In_Start
+  data_type: BOOL
+  initial: false
+  description: Start conveyor
+  safety_critical: false
+- name: In_Stop
+  data_type: BOOL
+  initial: false
+  description: Stop conveyor
+  safety_critical: false
+- name: In_RejectSensor
+  data_type: BOOL
+  initial: false
+  description: Optical reject sensor
+  safety_critical: false
+- name: In_Reset
+  data_type: BOOL
+  initial: false
+  description: Reset fault
+  safety_critical: false
+outputs:
+- name: Out_Conveyor
+  data_type: BOOL
+  initial: false
+  description: Conveyor drive motor
+  safety_critical: true
+- name: Out_Ejector
+  data_type: BOOL
+  initial: false
+  description: Pneumatic reject pusher
+  safety_critical: true
+- name: Out_FaultLamp
+  data_type: BOOL
+  initial: false
+  description: Jam / E-Stop fault lamp
+  safety_critical: false
+state_names:
+  '0': IDLE
+  '10': RUNNING
+  '90': FAULT
+safety_invariants:
+- invariant_id: INV-01
+  name: E-Stop Actuator Cutoff
+  expression: (NOT In_EStop_NC) -> (NOT Out_Conveyor AND NOT Out_Ejector)
+  rationale: E-Stop must halt conveyor drive and retract ejector immediately.
+  kind: boolean
+  from_signal: null
+  to_signal: null
+  min_deadtime_ms: null
+- invariant_id: INV-02
+  name: Fault State Safe-Off
+  expression: (State = 90) -> (NOT Out_Conveyor AND NOT Out_Ejector AND Out_FaultLamp)
+  rationale: All actuators must remain de-energized while FAULT is latched.
+  kind: boolean
+  from_signal: null
+  to_signal: null
+  min_deadtime_ms: null
+scenarios:
+- scenario_id: SC-01
+  name: Noise Rejection (<60 ms), Valid Eject Pulse & Normal Stop
+  duration_ms: 650
+  steps:
+  - at_ms: 20
+    set_inputs:
+      In_Start: true
+    expect_outputs:
+      Out_Conveyor: true
+      Out_Ejector: false
+    expect_state: 10
+    note: Conveyor ON
+  - at_ms: 50
+    set_inputs:
+      In_Start: false
+    expect_outputs: {}
+    expect_state: null
+    note: ''
+  - at_ms: 80
+    set_inputs:
+      In_RejectSensor: true
+    expect_outputs: {}
+    expect_state: null
+    note: 30 ms Glitch
+  - at_ms: 110
+    set_inputs:
+      In_RejectSensor: false
+    expect_outputs:
+      Out_Ejector: false
+    expect_state: null
+    note: ''
+  - at_ms: 160
+    set_inputs:
+      In_RejectSensor: true
+    expect_outputs: {}
+    expect_state: null
+    note: Valid Reject Part
+  - at_ms: 240
+    set_inputs: {}
+    expect_outputs:
+      Out_Ejector: true
+    expect_state: null
+    note: Ejector Pulse Active
+  - at_ms: 260
+    set_inputs:
+      In_RejectSensor: false
+    expect_outputs: {}
+    expect_state: null
+    note: ''
+  - at_ms: 420
+    set_inputs: {}
+    expect_outputs:
+      Out_Ejector: false
+      Out_Conveyor: true
+    expect_state: null
+    note: Pulse Ended
+  - at_ms: 550
+    set_inputs:
+      In_Stop: true
+    expect_outputs:
+      Out_Conveyor: false
+    expect_state: 0
+    note: Stop
+- scenario_id: SC-02
+  name: Sensor Jam Watchdog (>250 ms) -> FAULT & Reset
+  duration_ms: 600
+  steps:
+  - at_ms: 20
+    set_inputs:
+      In_Start: true
+    expect_outputs: {}
+    expect_state: 10
+    note: Start
+  - at_ms: 50
+    set_inputs:
+      In_Start: false
+    expect_outputs: {}
+    expect_state: null
+    note: ''
+  - at_ms: 100
+    set_inputs:
+      In_RejectSensor: true
+    expect_outputs: {}
+    expect_state: null
+    note: Sensor Jammed
+  - at_ms: 390
+    set_inputs: {}
+    expect_outputs:
+      Out_Conveyor: false
+      Out_Ejector: false
+      Out_FaultLamp: true
+    expect_state: 90
+    note: Watchdog FAULT
+  - at_ms: 460
+    set_inputs:
+      In_RejectSensor: false
+      In_Reset: true
+    expect_outputs:
+      Out_FaultLamp: false
+    expect_state: 0
+    note: Cleared & Reset
+- scenario_id: SC-03
+  name: Emergency Stop Mid-Run & Latched Safe Reset
+  duration_ms: 400
+  steps:
+  - at_ms: 20
+    set_inputs:
+      In_Start: true
+    expect_outputs:
+      Out_Conveyor: true
+    expect_state: 10
+    note: Start
+  - at_ms: 50
+    set_inputs:
+      In_Start: false
+    expect_outputs: {}
+    expect_state: null
+    note: ''
+  - at_ms: 140
+    set_inputs:
+      In_EStop_NC: false
+    expect_outputs:
+      Out_Conveyor: false
+      Out_Ejector: false
+      Out_FaultLamp: true
+    expect_state: 90
+    note: E-STOP TRIP
+  - at_ms: 220
+    set_inputs:
+      In_EStop_NC: true
+    expect_outputs:
+      Out_Conveyor: false
+      Out_FaultLamp: true
+    expect_state: 90
+    note: E-Stop released (latched)
+  - at_ms: 300
+    set_inputs:
+      In_Reset: true
+    expect_outputs:
+      Out_Conveyor: false
+      Out_FaultLamp: false
+    expect_state: 0
+    note: Reset -> IDLE
+plot_signals:
+- In_EStop_NC
+- In_RejectSensor
+- Out_Conveyor
+- Out_Ejector
+- Out_FaultLamp
+- State
